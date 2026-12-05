@@ -1,7 +1,7 @@
 """
 edge_driver_example.py
-Connect directly to a running Microsoft Edge (or Chrome) instance over CDP using Playwright.
-Shares the user's active profile/cookies without opening a blank sandbox browser.
+Connect directly to a running Microsoft Edge or Google Chrome instance over CDP using Playwright.
+Shares the persistent Agent-Ready profile/cookies without opening a blank sandbox browser.
 """
 
 from __future__ import annotations
@@ -45,15 +45,20 @@ async def test_cdp_connection(port: int) -> None:
     except Exception as e:
         print(f"[-] Failed to connect or drive browser via CDP: {e}", file=sys.stderr)
         print(
-            "[-] Hint: Run `powershell -ExecutionPolicy Bypass -File .\\scripts\\ensure_edge_cdp.ps1` first.",
+            "[-] Hint: On Windows run `powershell -ExecutionPolicy Bypass -File .\\scripts\\ensure_edge_cdp.ps1` "
+            "(or `ensure_chrome_cdp.ps1`), or on macOS/Linux run `./scripts/ensure_browser_cdp.sh`.",
             file=sys.stderr,
         )
         sys.exit(1)
 
 
 def main() -> None:
-    parser = argparse.ArgumentParser(description="Playwright CDP connection example for Edge/Chrome")
-    parser.add_argument("--port", type=int, default=9222, help="CDP debugging port (default: 9222)")
+    parser = argparse.ArgumentParser(
+        description="Playwright CDP connection example for Edge/Chrome"
+    )
+    parser.add_argument(
+        "--port", type=int, default=9222, help="CDP debugging port (default: 9222)"
+    )
     args = parser.parse_args()
     asyncio.run(test_cdp_connection(args.port))
 

@@ -1,131 +1,110 @@
-# Browser Control Skill (Chrome & Microsoft Edge)
+# Browser Control Skill (Google Chrome & Microsoft Edge)
 
-面向 AI Coding Agent 的可视化浏览器自动化技能规范与辅助脚本库，同时支持 **Google Chrome** 与 **Microsoft Edge**。
+A cross-platform **Browser Automation Skill & Setup Toolkit** for AI Coding Agents, supporting both **Google Chrome** and **Microsoft Edge** via Chrome DevTools Protocol (`chrome-devtools-mcp`).
 
-通过 Chrome DevTools Protocol (`chrome-devtools-mcp`) 直接接入用户日常正在运行的真实浏览器实例，**保留用户的登录态、Cookie 与书签**，并**不占用物理鼠标**；在本地开发测试场景下也支持无头模式（Headless），并可与桌面控制 MCP（如 [`computer-use-v2`](https://github.com/enenhengrusty/computer-use-v2)）联动完成弹窗自愈、系统文件对话框与无人值守人机验证。
-
----
-
-## 核心特性
-
-- **双浏览器兼容（Chrome & Edge）**：
-  - **Chrome**：支持 `chrome-devtools-mcp --auto-connect` 无感接入。
-  - **Microsoft Edge**：附带 [ensure_edge_cdp.ps1](scripts/ensure_edge_cdp.ps1)，自动解决 Edge「启动增强 (Startup Boost)」后台常驻进程导致调试端口被吞的常见问题，并支持 `--browser-url=http://127.0.0.1:9222` 接入。
-- **双场景选型**：日常登录态业务接入主浏览器；本地开发/E2E 测试允许使用 Playwright `headless=True`。
-- **低 Token 提取规范**：优先使用 `evaluate_script` 直接提取结构化 JSON，避免无障碍树快照撑爆上下文。
-- **标签页卫生（借还即焚）**：优先复用已有标签页，临时新建标签页任务完成后自动关闭。
-- **SPA 防竞态与自愈**：显式异步等待、Cookie/弹窗清理、PDF 边界逃逸、远程调试授权弹窗自动点击。
-- **人机验证双轨机制**：默认友好请求人类协同；无人值守时可联动 `computer-use-v2` 完成 L1 点击与 L2 滑块拟人拖拽。
+**Zero-Prompt Persistent Profile (v2.0)**: Eliminates the recurring `"Allow remote debugging?"` confirmation dialog, avoids Chromium 136+ default-profile blocks and Edge Startup Boost traps, preserves your logins/cookies/bookmarks across sessions, and never steals your physical mouse cursor.
 
 ---
 
-## 环境要求
+## Install with Your AI Agent (Recommended)
 
-### 必需依赖
-1. **Node.js / `npx`**（用于运行官方 [`chrome-devtools-mcp`](https://github.com/ChromeDevTools/chrome-devtools-mcp)）
-2. **Google Chrome** 或 **Microsoft Edge**（Chromium 111+；自动连接建议 Chrome 128+）
+Copy and paste this prompt into **Antigravity**, **Claude Code**, **Cursor**, **Windsurf**, or **Cline**:
 
-### 可选依赖（按需）
-- **桌面控制联动**：[`computer-use-v2`](https://github.com/enenhengrusty/computer-use-v2)（用于自动点击远程调试授权弹窗、处理“另存为”系统对话框、无人值守滑块拖拽）
-- **Python 批处理 / PDF 提取**：`playwright`（用于直连 CDP 或无头测试）、`httpx`、`PyMuPDF`
+> *"Clone `https://github.com/enenhengrusty/browser-control.git` into my agent skills directory, read `INSTALL.md`, and guide me through setting up Zero-Prompt Persistent Profile browser control for Chrome and/or Edge."*
+
+Your AI agent will ask which browser(s) you want, run the one-command setup script, configure your MCP client safely (with backup), and verify the connection.
 
 ---
 
-## 快速安装与配置
+## Connection Modes Compared
 
-### 1. 安装 Skill 到 Agent 目录
+| Mode | Permission Prompt | Logins & Cookies | Best For |
+| :--- | :--- | :--- | :--- |
+| **Mode A: Zero-Prompt Persistent Profile (Recommended)** | **None (0 popups)** | Persistent in dedicated `Agent Ready` profile (sync once) | Daily AI browsing, authenticated workflows, Chrome + Edge side by side |
+| **Mode B: Chrome `--autoConnect` (Legacy)** | **Yes (every new MCP session)** | Uses default Chrome profile | Chrome 144+ users who accept clicking "Allow" on each reconnect |
+| **Headless Playwright (`headless=True`)** | None | Clean isolated sandbox | Localhost dev testing, CI/E2E suites, stateless scraping |
 
-将本仓库克隆到你的 Agent 技能目录，例如 Antigravity：
+---
+
+## Quickstart (CLI)
+
+### Prerequisites
+- **Node.js LTS** (`node` & `npx` on `PATH`) — [`https://nodejs.org/`](https://nodejs.org/)
+- **Google Chrome** and/or **Microsoft Edge**
+
+### Windows (PowerShell)
 
 ```powershell
+# Clone into your skills directory (example: Antigravity)
 git clone https://github.com/enenhengrusty/browser-control.git "$env:USERPROFILE\.gemini\config\skills\browser-control"
+cd "$env:USERPROFILE\.gemini\config\skills\browser-control"
+
+# Interactive setup (creates persistent profile, Desktop shortcut, prints MCP JSON, and launches)
+powershell -ExecutionPolicy Bypass -File .\scripts\setup.ps1 -Launch
+
+# Or non-interactive with automatic MCP config merge (creates .bak backup first):
+powershell -ExecutionPolicy Bypass -File .\scripts\setup.ps1 -Browser both -McpConfigPath "$env:USERPROFILE\.gemini\config\mcp_config.json" -Launch
 ```
 
-（若使用其他支持 `SKILL.md` 的 Agent，将本仓库放入对应的 `skills/browser-control` 目录即可。）
+### macOS & Linux (Bash)
+
+```bash
+git clone https://github.com/enenhengrusty/browser-control.git "$HOME/.gemini/config/skills/browser-control"
+cd "$HOME/.gemini/config/skills/browser-control"
+chmod +x ./scripts/setup.sh ./scripts/ensure_browser_cdp.sh
+
+# Interactive setup
+./scripts/setup.sh --launch
+
+# Or non-interactive for Chrome/Edge/Both:
+./scripts/setup.sh --browser chrome --mcp-config "$HOME/.gemini/config/mcp_config.json" --launch
+```
+
+See **[INSTALL.md](INSTALL.md)** for full client-specific MCP config paths (Claude Code, Claude Desktop, Cursor, Windsurf, VS Code Copilot, Cline, Antigravity) and troubleshooting.
 
 ---
 
-### 2. 配置 MCP 服务
+## Core Features
 
-#### 方案 A：使用 Google Chrome（推荐直接 `--auto-connect`）
-
-在 MCP 配置文件（如 `%USERPROFILE%\.gemini\config\mcp_config.json`）中添加（参考 [examples/mcp_config.chrome.json](examples/mcp_config.chrome.json)）：
-
-```json
-{
-  "mcpServers": {
-    "chrome-devtools": {
-      "command": "npx",
-      "args": [
-        "-y",
-        "chrome-devtools-mcp@latest",
-        "--auto-connect",
-        "--no-usage-statistics"
-      ]
-    }
-  }
-}
-```
-> Windows 下若 `npx` 无法直接解析，请将 `"command"` 改为 `"npx.cmd"`。
-
-#### 方案 B：使用 Microsoft Edge（通过本地 CDP 端口）
-
-1. 先用本仓库脚本启动带调试端口的 Edge（自动处理 Startup Boost 后台进程并添加 `--remote-allow-origins=*`）：
-   ```powershell
-   powershell -ExecutionPolicy Bypass -File .\scripts\ensure_edge_cdp.ps1
-   ```
-   > 若当前已有可见 Edge 窗口不想关闭，可传入临时隔离配置目录：
-   > `powershell -ExecutionPolicy Bypass -File .\scripts\ensure_edge_cdp.ps1 -UserDataDir "$env:TEMP\edge-cdp-profile"`
-
-2. 在 MCP 配置文件中添加（参考 [examples/mcp_config.edge.json](examples/mcp_config.edge.json)）：
-   ```json
-   {
-     "mcpServers": {
-       "edge-devtools": {
-         "command": "npx",
-         "args": [
-           "-y",
-           "chrome-devtools-mcp@latest",
-           "--browser-url=http://127.0.0.1:9222",
-           "--no-usage-statistics"
-         ]
-       }
-     }
-   }
-   ```
+- **Zero-Prompt Chrome & Edge Support**: Dedicated persistent `--user-data-dir` profiles + `--browserUrl` bypass Chromium 136+ default-profile restrictions and Chrome 144+ `--autoConnect` permission fatigue.
+- **Side-by-Side Chrome & Edge**: Run `chrome-devtools` on port `9222` and `edge-devtools` on port `9223` simultaneously without port or profile lock collisions.
+- **One-Click Desktop Shortcuts**: `setup.ps1` / `setup.sh` creates `"Chrome (Agent Ready)"` and `"Edge (Agent Ready)"` launchers.
+- **Low-Token Structured Extraction**: Recommends `evaluate_script` JSON extraction instead of dumping massive accessibility snapshots on large lists/tables.
+- **Tab Lifecycle Hygiene**: Reuse matching tabs and close temporary tabs (`close_page`) when finished.
+- **SPA Async & Boundary Handling**: Explicit `wait_for` / DOM polling, PDF download escape hatches, nested `iframe` penetration, and clear Human-in-the-Loop boundaries for CAPTCHAs, MFA, and payments.
 
 ---
 
-### 3. 测试 Playwright 直连 Edge CDP（可选）
-
-```powershell
-pip install playwright
-python .\scripts\edge_driver_example.py --port 9222
-```
-
----
-
-## 目录结构
+## Repository Structure
 
 ```text
 browser-control/
-├── SKILL.md                      # Agent 技能主规范（Chrome & Edge 通用）
-├── README.md                     # 安装与配置指南
-├── LICENSE                       # MIT License
+├── SKILL.md                              # Main Agent Skill specification (Chrome & Edge)
+├── INSTALL.md                            # Agent-Guided Installation & Setup Playbook
+├── README.md                             # Project overview & quickstart
+├── LICENSE                               # MIT License
 ├── scripts/
-│   ├── ensure_edge_cdp.ps1       # Edge CDP 安全唤醒脚本（处理 Startup Boost）
-│   ├── ensure_chrome_cdp.ps1     # Chrome CDP 安全唤醒脚本
-│   └── edge_driver_example.py    # Playwright connect_over_cdp 直连示例
+│   ├── setup.ps1                         # Windows one-command setup wizard & MCP merger
+│   ├── setup.sh                          # macOS/Linux one-command setup wizard & MCP merger
+│   ├── ensure_chrome_cdp.ps1             # Windows Chrome CDP launcher (persistent profile)
+│   ├── ensure_edge_cdp.ps1               # Windows Edge CDP launcher (persistent profile)
+│   ├── ensure_browser_cdp.sh             # macOS/Linux Chrome & Edge CDP launcher
+│   └── edge_driver_example.py            # Playwright connect_over_cdp example
 ├── examples/
-│   ├── mcp_config.chrome.json    # Chrome MCP 配置模板
-│   └── mcp_config.edge.json      # Edge MCP 配置模板
+│   ├── mcp_config.chrome.json            # Chrome (macOS/Linux, --browserUrl)
+│   ├── mcp_config.chrome.windows.json    # Chrome (Windows npx.cmd, --browserUrl)
+│   ├── mcp_config.edge.json              # Edge (macOS/Linux, --browserUrl)
+│   ├── mcp_config.edge.windows.json      # Edge (Windows npx.cmd, --browserUrl)
+│   ├── mcp_config.both.json              # Chrome (9222) + Edge (9223) side by side
+│   └── mcp_config.chrome.autoconnect.json# Optional legacy Chrome 144+ --autoConnect
 └── docs/
-    └── EDGE_AUTOMATION_GUIDE.md  # Edge 跨平台自动化与避坑深度指南
+    └── EDGE_AUTOMATION_GUIDE.md          # Deep-dive Edge automation & architecture guide
 ```
 
 ---
 
-## 延伸阅读
+## Further Reading
 
-- [Edge 跨平台自动化与避坑深度指南](docs/EDGE_AUTOMATION_GUIDE.md)
-- 配套桌面控制插件：[computer-use-v2](https://github.com/enenhengrusty/computer-use-v2)
+- [Agent-Guided Installation Playbook (`INSTALL.md`)](INSTALL.md)
+- [Agent Skill Specification (`SKILL.md`)](SKILL.md)
+- [Microsoft Edge Cross-Platform Automation Guide (`docs/EDGE_AUTOMATION_GUIDE.md`)](docs/EDGE_AUTOMATION_GUIDE.md)

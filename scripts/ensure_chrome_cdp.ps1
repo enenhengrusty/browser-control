@@ -1,11 +1,18 @@
 <#
 .SYNOPSIS
-Safely launch or connect to Google Chrome with Chrome DevTools Protocol (CDP) enabled.
+Safely launch or connect to Google Chrome with Chrome DevTools Protocol (CDP) enabled
+using a dedicated persistent profile (zero-prompt mode).
+
+.DESCRIPTION
+Chromium 136+ blocks --remote-debugging-port on the default User Data directory.
+Using a dedicated persistent profile directory avoids both that restriction and the
+per-session "Allow remote debugging?" dialog triggered by --autoConnect.
 #>
 [CmdletBinding()]
 param(
     [int]$Port = 9222,
-    [string]$UserDataDir = ""
+    [string]$UserDataDir = "$env:LOCALAPPDATA\BrowserControl\ChromeProfile",
+    [switch]$UseDefaultProfile
 )
 
 $ErrorActionPreference = "Stop"
@@ -27,23 +34,28 @@ function Resolve-ChromeExecutable {
     return $null
 }
 
-function Test-CdpEndpoint {
+function Get-CdpVersionInfo {
     param([int]$TargetPort)
     try {
         $resp = Invoke-RestMethod -Uri "http://127.0.0.1:$TargetPort/json/version" -TimeoutSec 2 -ErrorAction Stop
         if ($resp -and $resp.webSocketDebuggerUrl) {
-            return $true
+            return $resp
         }
     } catch {
-        $conn = Get-NetTCPConnection -LocalPort $TargetPort -State Listen -ErrorAction SilentlyContinue
-        if ($conn) { return $true }
+        return $null
     }
-    return $false
+    return $null
+}
+
+if ($UseDefaultProfile) {
+    Write-Warning "[Chrome CDP Loader] -UseDefaultProfile specified. Chromium 136+ blocks --remote-debugging-port on the default profile; consider omitting -UseDefaultProfile or using --autoConnect."
+    $UserDataDir = ""
 }
 
 Write-Host "[Chrome CDP Loader] Checking CDP endpoint on port $Port ..." -ForegroundColor Cyan
-if (Test-CdpEndpoint -TargetPort $Port) {
-    Write-Host "[Chrome CDP Loader] CDP endpoint http://127.0.0.1:$Port is already ready." -ForegroundColor Green
+$existing = Get-CdpVersionInfo -TargetPort $Port
+if ($existing) {
+    Write-Host "[Chrome CDP Loader] CDP endpoint http://127.0.0.1:$Port is already ready ($($existing.Browser))." -ForegroundColor Green
     exit 0
 }
 
@@ -53,9 +65,15 @@ if (-not $chromePath) {
     exit 1
 }
 
+if ($UserDataDir) {
+    New-Item -ItemType Directory -Force -Path $UserDataDir | Out-Null
+}
+
 $argsList = @(
     "--remote-debugging-port=$Port",
-    "--remote-allow-origins=*"
+    "--remote-allow-origins=*",
+    "--no-first-run",
+    "--no-default-browser-check"
 )
 if ($UserDataDir) {
     $argsList += "--user-data-dir=`"$UserDataDir`""
@@ -67,11 +85,12 @@ Start-Process -FilePath $chromePath -ArgumentList $argsList
 $maxRetries = 20
 for ($i = 0; $i -lt $maxRetries; $i++) {
     Start-Sleep -Milliseconds 500
-    if (Test-CdpEndpoint -TargetPort $Port) {
-        Write-Host "[Chrome CDP Loader] Chrome CDP is ready at http://127.0.0.1:$Port !" -ForegroundColor Green
+    $info = Get-CdpVersionInfo -TargetPort $Port
+    if ($info) {
+        Write-Host "[Chrome CDP Loader] Chrome CDP is ready at http://127.0.0.1:$Port ($($info.Browser))!" -ForegroundColor Green
         exit 0
     }
 }
 
-Write-Error "[Chrome CDP Loader] Timeout waiting for Chrome CDP port $Port. If Chrome was already open without CDP, enable remote debugging or pass -UserDataDir."
+Write-Error "[Chrome CDP Loader] Timeout waiting for Chrome CDP port $Port. Ensure no other instance is locking '$UserDataDir' without debugging enabled."
 exit 1

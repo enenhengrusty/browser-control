@@ -1,17 +1,20 @@
 <#
 .SYNOPSIS
-Safely launch or connect to Microsoft Edge with Chrome DevTools Protocol (CDP) enabled.
+Safely launch or connect to Microsoft Edge with Chrome DevTools Protocol (CDP) enabled
+using a dedicated persistent profile (zero-prompt mode).
 
 .DESCRIPTION
-Handles Microsoft Edge's "Startup Boost" background process trap:
-if headless/background msedge.exe processes exist without a debugging port,
-terminates orphaned background-only processes (unless -NoRestart or -UserDataDir is set)
-and starts Edge with --remote-debugging-port and --remote-allow-origins=*.
+Chromium 136+ blocks --remote-debugging-port on the default User Data directory, and
+Edge's "Startup Boost" keeps background msedge.exe processes alive without a debug port.
+Using a dedicated persistent profile directory solves both issues cleanly without killing
+your existing Edge windows. If -UseDefaultProfile is explicitly specified, orphaned
+background-only msedge.exe processes are cleaned up unless -NoRestart is set.
 #>
 [CmdletBinding()]
 param(
     [int]$Port = 9222,
-    [string]$UserDataDir = "",
+    [string]$UserDataDir = "$env:LOCALAPPDATA\BrowserControl\EdgeProfile",
+    [switch]$UseDefaultProfile,
     [switch]$NoRestart
 )
 
@@ -34,24 +37,28 @@ function Resolve-EdgeExecutable {
     return $null
 }
 
-function Test-CdpEndpoint {
+function Get-CdpVersionInfo {
     param([int]$TargetPort)
     try {
         $resp = Invoke-RestMethod -Uri "http://127.0.0.1:$TargetPort/json/version" -TimeoutSec 2 -ErrorAction Stop
         if ($resp -and $resp.webSocketDebuggerUrl) {
-            return $true
+            return $resp
         }
     } catch {
-        # Fall back to TCP check
-        $conn = Get-NetTCPConnection -LocalPort $TargetPort -State Listen -ErrorAction SilentlyContinue
-        if ($conn) { return $true }
+        return $null
     }
-    return $false
+    return $null
+}
+
+if ($UseDefaultProfile) {
+    Write-Warning "[Edge CDP Loader] -UseDefaultProfile specified. Chromium/Edge 136+ blocks --remote-debugging-port on the default profile."
+    $UserDataDir = ""
 }
 
 Write-Host "[Edge CDP Loader] Checking CDP endpoint on port $Port ..." -ForegroundColor Cyan
-if (Test-CdpEndpoint -TargetPort $Port) {
-    Write-Host "[Edge CDP Loader] CDP endpoint http://127.0.0.1:$Port is already ready." -ForegroundColor Green
+$existing = Get-CdpVersionInfo -TargetPort $Port
+if ($existing) {
+    Write-Host "[Edge CDP Loader] CDP endpoint http://127.0.0.1:$Port is already ready ($($existing.Browser))." -ForegroundColor Green
     exit 0
 }
 
@@ -61,7 +68,7 @@ if (-not $edgePath) {
     exit 1
 }
 
-if (-not $UserDataDir -and -not $NoRestart) {
+if ($UseDefaultProfile -and -not $NoRestart) {
     $allEdge = Get-Process msedge -ErrorAction SilentlyContinue
     if ($allEdge) {
         $visibleEdge = $allEdge | Where-Object { $_.MainWindowHandle -ne 0 }
@@ -70,14 +77,20 @@ if (-not $UserDataDir -and -not $NoRestart) {
             Stop-Process -Name msedge -Force -ErrorAction SilentlyContinue
             Start-Sleep -Milliseconds 800
         } else {
-            Write-Warning "[Edge CDP Loader] Visible Edge windows are already running without port $Port. Pass -UserDataDir '<temp_dir>' to launch an isolated instance, or close Edge first."
+            Write-Warning "[Edge CDP Loader] Visible Edge windows are already running without port $Port. Omit -UseDefaultProfile to run an isolated persistent profile alongside them."
         }
     }
 }
 
+if ($UserDataDir) {
+    New-Item -ItemType Directory -Force -Path $UserDataDir | Out-Null
+}
+
 $argsList = @(
     "--remote-debugging-port=$Port",
-    "--remote-allow-origins=*"
+    "--remote-allow-origins=*",
+    "--no-first-run",
+    "--no-default-browser-check"
 )
 if ($UserDataDir) {
     $argsList += "--user-data-dir=`"$UserDataDir`""
@@ -89,11 +102,12 @@ Start-Process -FilePath $edgePath -ArgumentList $argsList
 $maxRetries = 20
 for ($i = 0; $i -lt $maxRetries; $i++) {
     Start-Sleep -Milliseconds 500
-    if (Test-CdpEndpoint -TargetPort $Port) {
-        Write-Host "[Edge CDP Loader] Edge CDP is ready at http://127.0.0.1:$Port !" -ForegroundColor Green
+    $info = Get-CdpVersionInfo -TargetPort $Port
+    if ($info) {
+        Write-Host "[Edge CDP Loader] Edge CDP is ready at http://127.0.0.1:$Port ($($info.Browser))!" -ForegroundColor Green
         exit 0
     }
 }
 
-Write-Error "[Edge CDP Loader] Timeout waiting for Edge CDP port $Port. If Edge was already open without CDP, close it or pass -UserDataDir."
+Write-Error "[Edge CDP Loader] Timeout waiting for Edge CDP port $Port. Ensure no other instance is locking '$UserDataDir' without debugging enabled."
 exit 1
