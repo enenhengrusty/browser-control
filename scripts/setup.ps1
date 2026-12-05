@@ -1,17 +1,21 @@
 ﻿<#
 .SYNOPSIS
-One-command setup wizard for Browser Control (Zero-Prompt Persistent Profile mode) on Windows.
+One-command setup wizard for Browser Control on Windows.
 
 .DESCRIPTION
-Detects Google Chrome and Microsoft Edge, creates dedicated persistent user-data-dir
-profiles (eliminating the recurring "Allow remote debugging?" dialog), creates Desktop
-"Agent Ready" shortcuts, optionally merges MCP server entries into an existing MCP
-config file (with automatic .bak backup), and optionally launches & verifies CDP.
+Detects Google Chrome and Microsoft Edge, configures MCP server entries safely
+(backing up any existing MCP config to .bak), and prepares launch shortcuts:
+- Google Chrome defaults to --auto-connect (attaches directly to your real logged-in Chrome).
+  Pass -ChromeMode dedicated to use an isolated zero-prompt persistent profile instead.
+- Microsoft Edge uses --browserUrl with a dedicated persistent EdgeProfile (required by
+  Chromium/Edge 136+ and avoids Startup Boost conflicts).
 #>
 [CmdletBinding()]
 param(
     [ValidateSet("chrome", "edge", "both", "prompt")]
     [string]$Browser = "prompt",
+    [ValidateSet("auto-connect", "dedicated")]
+    [string]$ChromeMode = "auto-connect",
     [int]$ChromePort = 9222,
     [int]$EdgePort = 0,
     [string]$ProfileRoot = "$env:LOCALAPPDATA\BrowserControl",
@@ -69,7 +73,7 @@ function New-AgentShortcut {
     $shortcut.Save()
 }
 
-Write-Host "=== Browser Control Setup (Zero-Prompt Persistent Profile) ===" -ForegroundColor Cyan
+Write-Host "=== Browser Control Setup ===" -ForegroundColor Cyan
 
 # 1. Check Node.js & npx
 $nodeCmd = Get-Command node -ErrorAction SilentlyContinue
@@ -93,9 +97,9 @@ Write-Host ("Detected Microsoft Edge: " + ($(if ($edgeExe) { $edgeExe } else { "
 
 if ($Browser -eq "prompt") {
     Write-Host ""
-    Write-Host "Which browser(s) do you want to configure for Zero-Prompt Agent Control?" -ForegroundColor Yellow
-    Write-Host "  [1] Google Chrome"
-    Write-Host "  [2] Microsoft Edge"
+    Write-Host "Which browser(s) do you want to configure?" -ForegroundColor Yellow
+    Write-Host "  [1] Google Chrome (uses your real logged-in Chrome via --auto-connect)"
+    Write-Host "  [2] Microsoft Edge (persistent Agent-Ready profile via --browserUrl)"
     Write-Host "  [3] Both Chrome and Edge"
     $choice = Read-Host "Enter choice (1/2/3, default 1)"
     switch ($choice.Trim()) {
@@ -109,7 +113,7 @@ $useChrome = ($Browser -eq "chrome" -or $Browser -eq "both")
 $useEdge = ($Browser -eq "edge" -or $Browser -eq "both")
 
 if ($EdgePort -eq 0) {
-    if ($useChrome -and $useEdge) {
+    if ($useChrome -and $useEdge -and $ChromeMode -eq "dedicated" -and $ChromePort -eq 9222) {
         $EdgePort = 9223
     } else {
         $EdgePort = 9222
@@ -117,7 +121,7 @@ if ($EdgePort -eq 0) {
 }
 
 if ($useChrome -and -not $chromeExe) {
-    Write-Warning "Google Chrome was selected, but chrome.exe was not found. Skipping Chrome shortcut creation."
+    Write-Warning "Google Chrome was selected, but chrome.exe was not found."
 }
 if ($useEdge -and -not $edgeExe) {
     Write-Warning "Microsoft Edge was selected, but msedge.exe was not found. Skipping Edge shortcut creation."
@@ -126,38 +130,52 @@ if ($useEdge -and -not $edgeExe) {
 $desktopDir = [Environment]::GetFolderPath("Desktop")
 $selectedServers = [ordered]@{}
 
-# 3. Create profiles & shortcuts
+# 3. Configure Chrome
 if ($useChrome) {
-    $chromeProfile = Join-Path $ProfileRoot "ChromeProfile"
-    if ($DryRun) {
-        Write-Host "[DryRun] Would create Chrome profile dir: $chromeProfile"
-    } else {
-        New-Item -ItemType Directory -Force -Path $chromeProfile | Out-Null
-        Write-Host "[OK] Chrome persistent profile: $chromeProfile" -ForegroundColor Green
-    }
-
-    if (-not $NoShortcut -and $chromeExe) {
-        $lnk = Join-Path $desktopDir "Chrome (Agent Ready).lnk"
-        if ($DryRun) {
-            Write-Host "[DryRun] Would create shortcut: $lnk (port $ChromePort)"
-        } else {
-            New-AgentShortcut -ShortcutPath $lnk -TargetExe $chromeExe -Port $ChromePort -ProfileDir $chromeProfile -Description "Launch Google Chrome with CDP enabled on port $ChromePort (Zero-Prompt Persistent Profile)"
-            Write-Host "[OK] Desktop shortcut created: $lnk" -ForegroundColor Green
+    if ($ChromeMode -eq "auto-connect") {
+        Write-Host "[OK] Chrome mode: --auto-connect (attaches to your everyday logged-in Chrome)" -ForegroundColor Green
+        $selectedServers["chrome-devtools"] = [ordered]@{
+            command = "npx.cmd"
+            args    = @(
+                "-y",
+                "chrome-devtools-mcp@latest",
+                "--auto-connect",
+                "--no-usage-statistics"
+            )
         }
-    }
+    } else {
+        $chromeProfile = Join-Path $ProfileRoot "ChromeProfile"
+        if ($DryRun) {
+            Write-Host "[DryRun] Would create dedicated Chrome profile dir: $chromeProfile"
+        } else {
+            New-Item -ItemType Directory -Force -Path $chromeProfile | Out-Null
+            Write-Host "[OK] Chrome dedicated persistent profile: $chromeProfile" -ForegroundColor Green
+        }
 
-    $selectedServers["chrome-devtools"] = [ordered]@{
-        command = "npx.cmd"
-        args    = @(
-            "-y",
-            "chrome-devtools-mcp@latest",
-            "--browserUrl",
-            "http://127.0.0.1:$ChromePort",
-            "--no-usage-statistics"
-        )
+        if (-not $NoShortcut -and $chromeExe) {
+            $lnk = Join-Path $desktopDir "Chrome (Agent Ready).lnk"
+            if ($DryRun) {
+                Write-Host "[DryRun] Would create shortcut: $lnk (port $ChromePort)"
+            } else {
+                New-AgentShortcut -ShortcutPath $lnk -TargetExe $chromeExe -Port $ChromePort -ProfileDir $chromeProfile -Description "Launch Google Chrome with CDP enabled on port $ChromePort (Dedicated Persistent Profile)"
+                Write-Host "[OK] Desktop shortcut created: $lnk" -ForegroundColor Green
+            }
+        }
+
+        $selectedServers["chrome-devtools"] = [ordered]@{
+            command = "npx.cmd"
+            args    = @(
+                "-y",
+                "chrome-devtools-mcp@latest",
+                "--browserUrl",
+                "http://127.0.0.1:$ChromePort",
+                "--no-usage-statistics"
+            )
+        }
     }
 }
 
+# 4. Configure Edge
 if ($useEdge) {
     $edgeProfile = Join-Path $ProfileRoot "EdgeProfile"
     if ($DryRun) {
@@ -172,7 +190,7 @@ if ($useEdge) {
         if ($DryRun) {
             Write-Host "[DryRun] Would create shortcut: $lnk (port $EdgePort)"
         } else {
-            New-AgentShortcut -ShortcutPath $lnk -TargetExe $edgeExe -Port $EdgePort -ProfileDir $edgeProfile -Description "Launch Microsoft Edge with CDP enabled on port $EdgePort (Zero-Prompt Persistent Profile)"
+            New-AgentShortcut -ShortcutPath $lnk -TargetExe $edgeExe -Port $EdgePort -ProfileDir $edgeProfile -Description "Launch Microsoft Edge with CDP enabled on port $EdgePort (Persistent Profile)"
             Write-Host "[OK] Desktop shortcut created: $lnk" -ForegroundColor Green
         }
     }
@@ -189,7 +207,7 @@ if ($useEdge) {
     }
 }
 
-# 4. Build MCP JSON snippet & optionally merge into McpConfigPath
+# 5. Build MCP JSON snippet & optionally merge into McpConfigPath
 $snippetObj = [ordered]@{
     mcpServers = $selectedServers
 }
@@ -241,10 +259,10 @@ Write-Host "=== MCP Configuration Snippet ===" -ForegroundColor Cyan
 Write-Host $snippetJson
 Write-Host ""
 
-# 5. Optional launch & verify
+# 6. Optional launch & verify for CDP-port browsers
 if ($Launch -and -not $DryRun) {
     $scriptDir = Split-Path -Parent $MyInvocation.MyCommand.Path
-    if ($useChrome -and $chromeExe) {
+    if ($useChrome -and $ChromeMode -eq "dedicated" -and $chromeExe) {
         & (Join-Path $scriptDir "ensure_chrome_cdp.ps1") -Port $ChromePort -UserDataDir (Join-Path $ProfileRoot "ChromeProfile")
     }
     if ($useEdge -and $edgeExe) {
@@ -253,6 +271,15 @@ if ($Launch -and -not $DryRun) {
 }
 
 Write-Host "=== Next Steps ===" -ForegroundColor Yellow
-Write-Host "1. Reload or restart your AI client so it picks up the updated MCP config."
-Write-Host "2. Open the 'Agent Ready' browser window (via the Desktop shortcut or launcher script) and sign in / enable Google or Microsoft Sync once."
-Write-Host "3. Pin the Desktop shortcut to your Taskbar for one-click daily use — no 'Allow remote debugging?' prompts will appear."
+if ($useChrome -and $ChromeMode -eq "auto-connect") {
+    Write-Host "[Chrome] 1. Open your everyday Google Chrome and go to: chrome://inspect/#remote-debugging"
+    Write-Host "[Chrome] 2. Check 'Allow remote debugging' (one-time browser setting)."
+    Write-Host "[Chrome] 3. Reload your AI client and click 'Allow' when Chrome asks to confirm the connection."
+}
+if ($useChrome -and $ChromeMode -eq "dedicated") {
+    Write-Host "[Chrome] Open 'Chrome (Agent Ready)' on your Desktop and sign in / enable Google Sync once."
+}
+if ($useEdge) {
+    Write-Host "[Edge]   Open 'Edge (Agent Ready)' on your Desktop and sign in / enable Microsoft Sync once."
+}
+Write-Host "Reload or restart your AI client so it picks up the updated MCP config."

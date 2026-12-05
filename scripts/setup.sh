@@ -2,6 +2,7 @@
 set -euo pipefail
 
 BROWSER="prompt"
+CHROME_MODE="auto-connect"
 CHROME_PORT="9222"
 EDGE_PORT="0"
 PROFILE_ROOT="${HOME}/.browser-control"
@@ -14,19 +15,20 @@ usage() {
   cat <<EOF
 Usage: $(basename "$0") [options]
 
-One-command setup wizard for Browser Control (Zero-Prompt Persistent Profile mode)
-on macOS and Linux.
+One-command setup wizard for Browser Control on macOS and Linux.
 
 Options:
-  --browser <chrome|edge|both>   Browser(s) to configure (default: interactive prompt)
-  --chrome-port <port>           CDP port for Chrome (default: 9222)
-  --edge-port <port>             CDP port for Edge (default: 9222, or 9223 with both)
-  --profile-root <dir>           Root directory for persistent profiles (default: ~/.browser-control)
-  --mcp-config <path>            Optional MCP JSON config file to merge into (creates .bak)
-  --no-launcher                  Skip creating desktop/launcher scripts
-  --launch                       Launch and verify CDP endpoint(s) after setup
-  --dry-run                      Print planned actions without writing files
-  -h, --help                     Show this help message
+  --browser <chrome|edge|both>         Browser(s) to configure (default: interactive prompt)
+  --chrome-mode <auto-connect|dedicated>
+                                       Chrome connection mode (default: auto-connect)
+  --chrome-port <port>                 CDP port for Chrome dedicated mode (default: 9222)
+  --edge-port <port>                   CDP port for Edge (default: 9222, or 9223 if Chrome uses 9222)
+  --profile-root <dir>                 Root directory for persistent profiles (default: ~/.browser-control)
+  --mcp-config <path>                  Optional MCP JSON config file to merge into (creates .bak)
+  --no-launcher                        Skip creating desktop/launcher scripts
+  --launch                             Launch and verify CDP endpoint(s) after setup
+  --dry-run                            Print planned actions without writing files
+  -h, --help                           Show this help message
 EOF
 }
 
@@ -34,6 +36,10 @@ while [[ $# -gt 0 ]]; do
   case "$1" in
     --browser)
       BROWSER="${2:-}"
+      shift 2
+      ;;
+    --chrome-mode)
+      CHROME_MODE="${2:-}"
       shift 2
       ;;
     --chrome-port)
@@ -76,9 +82,17 @@ while [[ $# -gt 0 ]]; do
   esac
 done
 
+case "$CHROME_MODE" in
+  auto-connect|dedicated) ;;
+  *)
+    echo "Invalid --chrome-mode '$CHROME_MODE'. Expected 'auto-connect' or 'dedicated'." >&2
+    exit 1
+    ;;
+esac
+
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 
-echo "=== Browser Control Setup (Zero-Prompt Persistent Profile) ==="
+echo "=== Browser Control Setup ==="
 
 if command -v node >/dev/null 2>&1 && command -v npx >/dev/null 2>&1; then
   echo "[OK] Node.js detected: $(node -v) ($(command -v npx))"
@@ -112,8 +126,8 @@ echo "Detected Microsoft Edge: ${EDGE_BIN:-Not found}"
 if [[ "$BROWSER" == "prompt" ]]; then
   echo ""
   echo "Which browser(s) do you want to configure?"
-  echo "  [1] Google Chrome"
-  echo "  [2] Microsoft Edge"
+  echo "  [1] Google Chrome (uses your real logged-in Chrome via --auto-connect)"
+  echo "  [2] Microsoft Edge (persistent Agent-Ready profile via --browserUrl)"
   echo "  [3] Both Chrome and Edge"
   read -r -p "Enter choice (1/2/3, default 1): " choice
   case "${choice:-1}" in
@@ -137,7 +151,7 @@ USE_EDGE="false"
 [[ "$BROWSER" == "edge" || "$BROWSER" == "both" ]] && USE_EDGE="true"
 
 if [[ "$EDGE_PORT" == "0" ]]; then
-  if [[ "$USE_CHROME" == "true" && "$USE_EDGE" == "true" ]]; then
+  if [[ "$USE_CHROME" == "true" && "$USE_EDGE" == "true" && "$CHROME_MODE" == "dedicated" && "$CHROME_PORT" == "9222" ]]; then
     EDGE_PORT="9223"
   else
     EDGE_PORT="9222"
@@ -155,6 +169,7 @@ create_launcher() {
     return
   fi
 
+  mkdir -p "$PROFILE_ROOT"
   cat > "$launcher_path" <<EOF
 #!/usr/bin/env bash
 exec "${SCRIPT_DIR}/ensure_browser_cdp.sh" --browser "${kind}" --port "${port}" --user-data-dir "${profile_dir}"
@@ -186,14 +201,18 @@ EOF
 }
 
 if [[ "$USE_CHROME" == "true" ]]; then
-  CHROME_PROFILE="${PROFILE_ROOT}/chrome-profile"
-  if [[ "$DRY_RUN" == "true" ]]; then
-    echo "[DryRun] Would create Chrome profile dir: ${CHROME_PROFILE}"
+  if [[ "$CHROME_MODE" == "auto-connect" ]]; then
+    echo "[OK] Chrome mode: --auto-connect (attaches to your everyday logged-in Chrome)"
   else
-    mkdir -p "$CHROME_PROFILE"
-    echo "[OK] Chrome persistent profile: ${CHROME_PROFILE}"
+    CHROME_PROFILE="${PROFILE_ROOT}/chrome-profile"
+    if [[ "$DRY_RUN" == "true" ]]; then
+      echo "[DryRun] Would create dedicated Chrome profile dir: ${CHROME_PROFILE}"
+    else
+      mkdir -p "$CHROME_PROFILE"
+      echo "[OK] Chrome dedicated persistent profile: ${CHROME_PROFILE}"
+    fi
+    [[ "$NO_LAUNCHER" == "false" ]] && create_launcher "chrome" "$CHROME_PORT" "$CHROME_PROFILE"
   fi
-  [[ "$NO_LAUNCHER" == "false" ]] && create_launcher "chrome" "$CHROME_PORT" "$CHROME_PROFILE"
 fi
 
 if [[ "$USE_EDGE" == "true" ]]; then
@@ -210,7 +229,18 @@ fi
 build_snippet_json() {
   local entries=()
   if [[ "$USE_CHROME" == "true" ]]; then
-    entries+=("    \"chrome-devtools\": {
+    if [[ "$CHROME_MODE" == "auto-connect" ]]; then
+      entries+=("    \"chrome-devtools\": {
+      \"command\": \"npx\",
+      \"args\": [
+        \"-y\",
+        \"chrome-devtools-mcp@latest\",
+        \"--auto-connect\",
+        \"--no-usage-statistics\"
+      ]
+    }")
+    else
+      entries+=("    \"chrome-devtools\": {
       \"command\": \"npx\",
       \"args\": [
         \"-y\",
@@ -220,6 +250,7 @@ build_snippet_json() {
         \"--no-usage-statistics\"
       ]
     }")
+    fi
   fi
   if [[ "$USE_EDGE" == "true" ]]; then
     entries+=("    \"edge-devtools\": {
@@ -244,13 +275,13 @@ if [[ -n "$MCP_CONFIG" ]]; then
   if [[ "$DRY_RUN" == "true" ]]; then
     echo "[DryRun] Would merge MCP server config into: ${MCP_CONFIG}"
   elif command -v python3 >/dev/null 2>&1; then
-    python3 - "$MCP_CONFIG" "$USE_CHROME" "$CHROME_PORT" "$USE_EDGE" "$EDGE_PORT" <<'PYEOF'
+    python3 - "$MCP_CONFIG" "$USE_CHROME" "$CHROME_MODE" "$CHROME_PORT" "$USE_EDGE" "$EDGE_PORT" <<'PYEOF'
 import json
 import os
 import shutil
 import sys
 
-cfg_path, use_chrome, chrome_port, use_edge, edge_port = sys.argv[1:6]
+cfg_path, use_chrome, chrome_mode, chrome_port, use_edge, edge_port = sys.argv[1:7]
 parent = os.path.dirname(os.path.abspath(cfg_path))
 if parent:
     os.makedirs(parent, exist_ok=True)
@@ -268,10 +299,16 @@ if not isinstance(data.get("mcpServers"), dict):
     data["mcpServers"] = {}
 
 if use_chrome == "true":
-    data["mcpServers"]["chrome-devtools"] = {
-        "command": "npx",
-        "args": ["-y", "chrome-devtools-mcp@latest", "--browserUrl", f"http://127.0.0.1:{chrome_port}", "--no-usage-statistics"],
-    }
+    if chrome_mode == "auto-connect":
+        data["mcpServers"]["chrome-devtools"] = {
+            "command": "npx",
+            "args": ["-y", "chrome-devtools-mcp@latest", "--auto-connect", "--no-usage-statistics"],
+        }
+    else:
+        data["mcpServers"]["chrome-devtools"] = {
+            "command": "npx",
+            "args": ["-y", "chrome-devtools-mcp@latest", "--browserUrl", f"http://127.0.0.1:{chrome_port}", "--no-usage-statistics"],
+        }
 if use_edge == "true":
     data["mcpServers"]["edge-devtools"] = {
         "command": "npx",
@@ -293,7 +330,7 @@ echo "=== MCP Configuration Snippet ==="
 echo "$SNIPPET_JSON"
 
 if [[ "$LAUNCH" == "true" && "$DRY_RUN" == "false" ]]; then
-  if [[ "$USE_CHROME" == "true" && -n "$CHROME_BIN" ]]; then
+  if [[ "$USE_CHROME" == "true" && "$CHROME_MODE" == "dedicated" && -n "$CHROME_BIN" ]]; then
     "${SCRIPT_DIR}/ensure_browser_cdp.sh" --browser chrome --port "$CHROME_PORT" --user-data-dir "${PROFILE_ROOT}/chrome-profile"
   fi
   if [[ "$USE_EDGE" == "true" && -n "$EDGE_BIN" ]]; then
@@ -302,6 +339,15 @@ if [[ "$LAUNCH" == "true" && "$DRY_RUN" == "false" ]]; then
 fi
 
 echo "=== Next Steps ==="
-echo "1. Reload or restart your AI client so it picks up the updated MCP config."
-echo "2. Open your Agent-Ready browser window and sign in / enable Google or Microsoft Sync once."
-echo "3. Enjoy zero-prompt browser automation across all future sessions."
+if [[ "$USE_CHROME" == "true" && "$CHROME_MODE" == "auto-connect" ]]; then
+  echo "[Chrome] 1. Open your everyday Google Chrome and go to: chrome://inspect/#remote-debugging"
+  echo "[Chrome] 2. Check 'Allow remote debugging' (one-time browser setting)."
+  echo "[Chrome] 3. Reload your AI client and click 'Allow' when Chrome asks to confirm the connection."
+fi
+if [[ "$USE_CHROME" == "true" && "$CHROME_MODE" == "dedicated" ]]; then
+  echo "[Chrome] Open your Chrome (Agent Ready) launcher and sign in / enable Google Sync once."
+fi
+if [[ "$USE_EDGE" == "true" ]]; then
+  echo "[Edge]   Open your Edge (Agent Ready) launcher and sign in / enable Microsoft Sync once."
+fi
+echo "Reload or restart your AI client so it picks up the updated MCP config."

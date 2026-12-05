@@ -1,11 +1,11 @@
 ---
 name: browser-control
-description: Browser automation and visual web control for Google Chrome and Microsoft Edge via Chrome DevTools Protocol (CDP). Uses a Zero-Prompt Persistent Profile (--browserUrl + dedicated --user-data-dir) for authenticated daily workflows without stealing the mouse cursor or triggering recurring "Allow remote debugging?" dialogs, while supporting headless Playwright for local dev/testing. Includes low-token structured extraction, SPA async waiting, tab hygiene, PDF/iframe escape hatches, and Human-in-the-Loop verification boundaries.
+description: Browser automation and visual web control for Google Chrome and Microsoft Edge via Chrome DevTools Protocol (CDP). Attaches to the user's real everyday Chrome (--auto-connect) or persistent Edge (--browserUrl) to preserve logins, cookies, and bookmarks without stealing the physical mouse cursor, while supporting headless Playwright for local dev/testing. Includes low-token structured extraction, SPA async waiting, tab hygiene, PDF/iframe escape hatches, and Human-in-the-Loop verification boundaries.
 ---
 
 # Browser Control (Google Chrome & Microsoft Edge)
 
-This skill connects AI agents to **Google Chrome** or **Microsoft Edge** via `chrome-devtools-mcp` (Chrome DevTools Protocol, CDP). Using **Mode A (Zero-Prompt Persistent Profile)**, it attaches to a dedicated persistent browser profile (`ChromeProfile` / `EdgeProfile`) that preserves logins, cookies, bookmarks, and extensions across restarts—with **zero `"Allow remote debugging?"` popups** and **without moving the user's physical mouse cursor**.
+This skill connects AI agents to **Google Chrome** or **Microsoft Edge** via `chrome-devtools-mcp` (Chrome DevTools Protocol, CDP). It attaches to the user's real browser session—**preserving logins, cookies, and bookmarks**—and **never moves the user's physical mouse cursor**.
 
 ---
 
@@ -13,7 +13,7 @@ This skill connects AI agents to **Google Chrome** or **Microsoft Edge** via `ch
 
 If `chrome-devtools` or `edge-devtools` MCP tools are missing, or the user asks to install/configure browser automation:
 1. Read **`INSTALL.md`** in this skill directory and follow **Section 1 (Agent-Guided Setup Protocol)**.
-2. Ask the user whether they want **Chrome**, **Edge**, or **Both**, then run `scripts/setup.ps1` (Windows) or `scripts/setup.sh` (macOS/Linux) with `-Launch` / `--launch` and coach them through the one-time sign-in.
+2. Ask the user whether they want **Chrome**, **Edge**, or **Both**, run `scripts/setup.ps1` (Windows) or `scripts/setup.sh` (macOS/Linux), and guide them through enabling `chrome://inspect/#remote-debugging` (for Chrome) or signing into `Edge (Agent Ready)`.
 
 ---
 
@@ -21,33 +21,29 @@ If `chrome-devtools` or `edge-devtools` MCP tools are missing, or the user asks 
 
 | Scenario | Typical Tasks | Recommended Mode | Core Rule |
 | :--- | :--- | :--- | :--- |
-| **Daily Web & Authenticated Workflows** | Reading docs, webmail, portals, academic databases, filling forms, interactive UI tasks | **Agent-Ready Chrome / Edge** (`chrome-devtools` / `edge-devtools` via `--browserUrl`) | Connects to the persistent `Agent Ready` profile (`--user-data-dir`). Never spawn a throwaway visible blank window that loses logins. |
+| **Daily Web & Authenticated Workflows** | Reading docs, webmail, portals, academic databases, filling forms, interactive UI tasks | **Real Chrome (`--auto-connect`)** or **Persistent Edge (`--browserUrl`)** | Preserves real logins, cookies, and bookmarks. Never spawn a throwaway visible blank window for daily tasks. |
 | **Local Dev & Automated Testing** | Testing `localhost:3000`, E2E suites, CI pipelines, stateless public scraping, HTML-to-PDF | **Headless Browser** (`playwright` with `headless=True`) | Fast, isolated, and never pops up distracting windows on the user's desktop. |
 
 ---
 
-## 2. Zero-Prompt Auto-Wake SOP
+## 2. Connecting & Auto-Waking Browsers
 
-When `list_pages` fails because the `Agent Ready` browser is not currently running:
+### Google Chrome (`--auto-connect`)
+1. Call `list_pages` on `chrome-devtools`.
+2. If Chrome is not running yet, launch Chrome or ask the user to open Chrome (with `chrome://inspect/#remote-debugging` enabled).
+3. If Chrome displays the native **"Allow remote debugging?"** confirmation banner, ask the user to click **Allow** (or use an available desktop accessibility tool if the user requested unattended operation).
 
+### Microsoft Edge (`--browserUrl http://127.0.0.1:9222`)
+When `list_pages` on `edge-devtools` fails because Edge is not running with CDP:
 1. **Windows**:
-   - For Chrome (`chrome-devtools`, default port `9222`):
-     ```powershell
-     powershell -ExecutionPolicy Bypass -File .\scripts\ensure_chrome_cdp.ps1
-     ```
-   - For Edge (`edge-devtools`, port `9222` or `9223`):
-     ```powershell
-     powershell -ExecutionPolicy Bypass -File .\scripts\ensure_edge_cdp.ps1 -Port 9222
-     ```
+   ```powershell
+   powershell -ExecutionPolicy Bypass -File .\scripts\ensure_edge_cdp.ps1 -Port 9222
+   ```
 2. **macOS / Linux**:
    ```bash
-   ./scripts/ensure_browser_cdp.sh --browser chrome --port 9222
-   # or --browser edge --port 9223
+   ./scripts/ensure_browser_cdp.sh --browser edge --port 9222
    ```
-3. **Retry `list_pages` immediately**:
-   - Because the launcher uses a dedicated persistent `--user-data-dir`, it avoids Chromium 136+ default-profile blocks, avoids Edge Startup Boost background-process traps, and **never triggers the `"Allow remote debugging?"` dialog**.
-
-> **Note on Legacy `--autoConnect` (Mode B)**: Only if the user explicitly chose `--autoConnect` on Chrome 144+'s default profile will Chrome show an `"Allow remote debugging?"` prompt. If that happens, politely ask the user to click **Allow** (or recommend switching to Mode A via `INSTALL.md`).
+3. Retry `list_pages` immediately. The launcher uses a dedicated persistent `EdgeProfile`, which avoids Chromium/Edge 136+ default-profile restrictions and Startup Boost traps.
 
 ---
 
@@ -58,7 +54,7 @@ When `list_pages` fails because the `Agent Ready` browser is not currently runni
 | **Mechanism** | Direct DOM / Accessibility Tree via CDP | Screen capture / OS Accessibility / cursor input |
 | **Mouse Cursor** | **Never moves or blocks physical mouse** | Moves system cursor on screen |
 | **Resilience** | Unaffected by occluded windows, scrolling, or DPI | Sensitive to focus, scrolling, and window bounds |
-| **Scope** | All in-page navigation, clicks, forms, and extraction | Native OS file dialogs ("Save As") only |
+| **Scope** | All in-page navigation, clicks, forms, and extraction | Native OS dialogs ("Save As" / permission prompts) |
 
 ---
 
@@ -111,7 +107,7 @@ In React, Vue, Next.js, and similar SPAs, clicks often trigger asynchronous part
 Agents must respect authentication and anti-bot boundaries:
 - **CAPTCHAs & Anti-Bot Gates** (e.g., Turnstile, reCAPTCHA, hCaptcha, slider/image puzzles, proof-of-work challenges):
   - **Pause immediately** and do not attempt to solve, click through, or bypass them.
-  - Notify the user clearly that a verification check is waiting in the visible `Agent Ready` browser window and resume once the user confirms it is completed.
+  - Notify the user clearly that a verification check is waiting in the visible browser window and resume once the user confirms it is completed.
 - **External Credentials & High-Risk Actions** (SMS/email OTP codes, QR-code logins, MFA/hardware keys, payment confirmations):
   - Never guess or fabricate credentials; pause and ask the user to complete the step directly in the browser.
 

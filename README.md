@@ -2,7 +2,7 @@
 
 A cross-platform **Browser Automation Skill & Setup Toolkit** for AI Coding Agents, supporting both **Google Chrome** and **Microsoft Edge** via Chrome DevTools Protocol (`chrome-devtools-mcp`).
 
-**Zero-Prompt Persistent Profile (v2.0)**: Eliminates the recurring `"Allow remote debugging?"` confirmation dialog, avoids Chromium 136+ default-profile blocks and Edge Startup Boost traps, preserves your logins/cookies/bookmarks across sessions, and never steals your physical mouse cursor.
+Attach directly to your **real logged-in Chrome** (`--auto-connect`) or a **persistent Edge profile** (`--browserUrl`)—**preserving your logins, cookies, and bookmarks** without stealing your physical mouse cursor. Includes a one-command setup script and an **Agent-Guided Installation Playbook (`INSTALL.md`)** so any AI agent can configure and walk users through setup automatically.
 
 ---
 
@@ -10,19 +10,20 @@ A cross-platform **Browser Automation Skill & Setup Toolkit** for AI Coding Agen
 
 Copy and paste this prompt into **Antigravity**, **Claude Code**, **Cursor**, **Windsurf**, or **Cline**:
 
-> *"Clone `https://github.com/enenhengrusty/browser-control.git` into my agent skills directory, read `INSTALL.md`, and guide me through setting up Zero-Prompt Persistent Profile browser control for Chrome and/or Edge."*
+> *"Clone `https://github.com/enenhengrusty/browser-control.git` into my agent skills directory, read `INSTALL.md`, and guide me through setting up browser control for Chrome and/or Edge."*
 
-Your AI agent will ask which browser(s) you want, run the one-command setup script, configure your MCP client safely (with backup), and verify the connection.
+Your AI agent will ask which browser(s) you want, run the setup script, safely merge your MCP config (with `.bak` backup), coach you through enabling `chrome://inspect/#remote-debugging` (for Chrome) or signing into Edge, and verify the connection.
 
 ---
 
-## Connection Modes Compared
+## Browser Modes Compared
 
-| Mode | Permission Prompt | Logins & Cookies | Best For |
+| Browser / Mode | Connection Flag | Logins & Cookies | Best For |
 | :--- | :--- | :--- | :--- |
-| **Mode A: Zero-Prompt Persistent Profile (Recommended)** | **None (0 popups)** | Persistent in dedicated `Agent Ready` profile (sync once) | Daily AI browsing, authenticated workflows, Chrome + Edge side by side |
-| **Mode B: Chrome `--autoConnect` (Legacy)** | **Yes (every new MCP session)** | Uses default Chrome profile | Chrome 144+ users who accept clicking "Allow" on each reconnect |
-| **Headless Playwright (`headless=True`)** | None | Clean isolated sandbox | Localhost dev testing, CI/E2E suites, stateless scraping |
+| **Google Chrome (Default)** | `--auto-connect` | **Uses your real everyday Chrome** (zero migration) | Daily browsing & authenticated workflows in your main Chrome |
+| **Microsoft Edge (Default)** | `--browserUrl http://127.0.0.1:9222` | Persistent `EdgeProfile` (avoiding Chromium 136+ & Startup Boost blocks) | Edge users or running Chrome + Edge side by side |
+| **Chrome Dedicated Profile (Optional)** | `--browserUrl http://127.0.0.1:9222` | Dedicated `ChromeProfile` (sign in once via Sync) | Users who prefer zero `"Allow remote debugging?"` prompts in a separate Chrome profile |
+| **Headless Playwright** | `headless=True` | Clean isolated sandbox | Localhost dev testing, CI/E2E suites, stateless scraping |
 
 ---
 
@@ -30,7 +31,7 @@ Your AI agent will ask which browser(s) you want, run the one-command setup scri
 
 ### Prerequisites
 - **Node.js LTS** (`node` & `npx` on `PATH`) — [`https://nodejs.org/`](https://nodejs.org/)
-- **Google Chrome** and/or **Microsoft Edge**
+- **Google Chrome** (v144+ recommended for `--auto-connect`) and/or **Microsoft Edge**
 
 ### Windows (PowerShell)
 
@@ -39,11 +40,11 @@ Your AI agent will ask which browser(s) you want, run the one-command setup scri
 git clone https://github.com/enenhengrusty/browser-control.git "$env:USERPROFILE\.gemini\config\skills\browser-control"
 cd "$env:USERPROFILE\.gemini\config\skills\browser-control"
 
-# Interactive setup (creates persistent profile, Desktop shortcut, prints MCP JSON, and launches)
+# Interactive setup
 powershell -ExecutionPolicy Bypass -File .\scripts\setup.ps1 -Launch
 
 # Or non-interactive with automatic MCP config merge (creates .bak backup first):
-powershell -ExecutionPolicy Bypass -File .\scripts\setup.ps1 -Browser both -McpConfigPath "$env:USERPROFILE\.gemini\config\mcp_config.json" -Launch
+powershell -ExecutionPolicy Bypass -File .\scripts\setup.ps1 -Browser chrome -McpConfigPath "$env:USERPROFILE\.gemini\config\mcp_config.json"
 ```
 
 ### macOS & Linux (Bash)
@@ -56,20 +57,20 @@ chmod +x ./scripts/setup.sh ./scripts/ensure_browser_cdp.sh
 # Interactive setup
 ./scripts/setup.sh --launch
 
-# Or non-interactive for Chrome/Edge/Both:
-./scripts/setup.sh --browser chrome --mcp-config "$HOME/.gemini/config/mcp_config.json" --launch
+# Or non-interactive:
+./scripts/setup.sh --browser both --mcp-config "$HOME/.gemini/config/mcp_config.json" --launch
 ```
 
-See **[INSTALL.md](INSTALL.md)** for full client-specific MCP config paths (Claude Code, Claude Desktop, Cursor, Windsurf, VS Code Copilot, Cline, Antigravity) and troubleshooting.
+See **[INSTALL.md](INSTALL.md)** for full client-specific MCP config paths (Antigravity, Claude Code, Claude Desktop, Cursor, Windsurf, VS Code Copilot, Cline) and troubleshooting.
 
 ---
 
 ## Core Features
 
-- **Zero-Prompt Chrome & Edge Support**: Dedicated persistent `--user-data-dir` profiles + `--browserUrl` bypass Chromium 136+ default-profile restrictions and Chrome 144+ `--autoConnect` permission fatigue.
-- **Side-by-Side Chrome & Edge**: Run `chrome-devtools` on port `9222` and `edge-devtools` on port `9223` simultaneously without port or profile lock collisions.
-- **One-Click Desktop Shortcuts**: `setup.ps1` / `setup.sh` creates `"Chrome (Agent Ready)"` and `"Edge (Agent Ready)"` launchers.
-- **Low-Token Structured Extraction**: Recommends `evaluate_script` JSON extraction instead of dumping massive accessibility snapshots on large lists/tables.
+- **Real Browser Session Reuse**: Attaches to your real Chrome (`--auto-connect`) or persistent Edge (`--browserUrl`)—never launches an unwanted blank window for daily tasks.
+- **Agent-Guided Onboarding (`INSTALL.md`)**: Step-by-step protocol any AI agent can follow to install, merge MCP configs safely, and coach users.
+- **Cross-Platform Setup & Launchers**: `setup.ps1` (Windows) and `setup.sh` (macOS/Linux) plus Edge Startup Boost & Chromium 136+ safe launchers.
+- **Low-Token Structured Extraction**: Prefers `evaluate_script` JSON extraction instead of dumping giant accessibility snapshots on large lists/tables.
 - **Tab Lifecycle Hygiene**: Reuse matching tabs and close temporary tabs (`close_page`) when finished.
 - **SPA Async & Boundary Handling**: Explicit `wait_for` / DOM polling, PDF download escape hatches, nested `iframe` penetration, and clear Human-in-the-Loop boundaries for CAPTCHAs, MFA, and payments.
 
@@ -86,17 +87,17 @@ browser-control/
 ├── scripts/
 │   ├── setup.ps1                         # Windows one-command setup wizard & MCP merger
 │   ├── setup.sh                          # macOS/Linux one-command setup wizard & MCP merger
-│   ├── ensure_chrome_cdp.ps1             # Windows Chrome CDP launcher (persistent profile)
+│   ├── ensure_chrome_cdp.ps1             # Windows Chrome CDP launcher (dedicated profile)
 │   ├── ensure_edge_cdp.ps1               # Windows Edge CDP launcher (persistent profile)
 │   ├── ensure_browser_cdp.sh             # macOS/Linux Chrome & Edge CDP launcher
 │   └── edge_driver_example.py            # Playwright connect_over_cdp example
 ├── examples/
-│   ├── mcp_config.chrome.json            # Chrome (macOS/Linux, --browserUrl)
-│   ├── mcp_config.chrome.windows.json    # Chrome (Windows npx.cmd, --browserUrl)
+│   ├── mcp_config.chrome.json            # Chrome (macOS/Linux, --auto-connect)
+│   ├── mcp_config.chrome.windows.json    # Chrome (Windows npx.cmd, --auto-connect)
 │   ├── mcp_config.edge.json              # Edge (macOS/Linux, --browserUrl)
 │   ├── mcp_config.edge.windows.json      # Edge (Windows npx.cmd, --browserUrl)
-│   ├── mcp_config.both.json              # Chrome (9222) + Edge (9223) side by side
-│   └── mcp_config.chrome.autoconnect.json# Optional legacy Chrome 144+ --autoConnect
+│   ├── mcp_config.both.json              # Chrome (--auto-connect) + Edge (--browserUrl)
+│   └── mcp_config.chrome.dedicated.json  # Optional dedicated-profile Chrome (--browserUrl)
 └── docs/
     └── EDGE_AUTOMATION_GUIDE.md          # Deep-dive Edge automation & architecture guide
 ```
