@@ -96,8 +96,26 @@ if ($UserDataDir) {
     $argsList += "--user-data-dir=`"$UserDataDir`""
 }
 
+function Start-DetachedProcess {
+    param(
+        [string]$Executable,
+        [string[]]$Arguments
+    )
+    $cmdLine = "`"$Executable`" " + ($Arguments -join " ")
+    try {
+        $res = Invoke-CimMethod -ClassName Win32_Process -MethodName Create -Arguments @{ CommandLine = $cmdLine } -ErrorAction Stop
+        if ($res.ReturnValue -eq 0) {
+            return
+        }
+        Write-Warning "[Edge CDP Loader] Win32_Process.Create returned $($res.ReturnValue); falling back to Start-Process."
+    } catch {
+        Write-Warning "[Edge CDP Loader] Win32_Process.Create unavailable ($($_.Exception.Message)); falling back to Start-Process."
+    }
+    Start-Process -FilePath $Executable -ArgumentList $Arguments
+}
+
 Write-Host "[Edge CDP Loader] Starting Edge: $edgePath $($argsList -join ' ')" -ForegroundColor Cyan
-Start-Process -FilePath $edgePath -ArgumentList $argsList
+Start-DetachedProcess -Executable $edgePath -Arguments $argsList
 
 $maxRetries = 20
 for ($i = 0; $i -lt $maxRetries; $i++) {
